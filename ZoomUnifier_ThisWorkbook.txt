@@ -1,0 +1,272 @@
+' ==============================================================================
+' Excel 全シート拡大率＆セル選択位置 統一化アドイン用マクロ (複数ブック対応版)
+' 
+' 【重要：貼り付け先について】
+' このコードは、標準モジュールではなく、新規作成した Excel ブックの
+' 「ThisWorkbook」モジュールにそのまま丸ごと貼り付けてください。
+' ==============================================================================
+
+Option Explicit
+
+' メニューバーに追加するボタンの識別用共通タグ
+Private Const BUTTON_TAG As String = "ZoomUnifierButtonTag"
+
+'-------------------------------------------------------------------------------
+' イベント処理
+'-------------------------------------------------------------------------------
+
+' Excel起動時またはアドイン読み込み時に自動でボタンを追加
+Private Sub Workbook_Open()
+    Call DeleteButtons
+    Call CreateButtons
+End Sub
+
+' アドインが閉じられる時に自動でボタンを削除（重複防止・クリーンアップ）
+Private Sub Workbook_BeforeClose(Cancel As Boolean)
+    Call DeleteButtons
+End Sub
+
+'-------------------------------------------------------------------------------
+' ボタンの作成・削除処理
+'-------------------------------------------------------------------------------
+
+' メニューバーにカスタムボタンを2つ追加する
+Private Sub CreateButtons()
+    Dim menuBar As CommandBar
+    Set menuBar = Application.CommandBars("Worksheet Menu Bar")
+    
+    Dim btnActive As CommandBarButton
+    Dim btnAll As CommandBarButton
+    
+    ' 1. 「アクティブブック統一」ボタンの追加
+    Set btnActive = menuBar.Controls.Add(Type:=msoControlButton, Temporary:=True)
+    With btnActive
+        .Caption = "アクティブブック統一 (&A)"     ' ボタン名
+        .Style = msoButtonIconAndCaption         ' アイコンと文字を表示
+        .FaceId = 984                            ' 拡大率100%をイメージする虫眼鏡
+        .OnAction = "'" & ThisWorkbook.Name & "'!UnifySheetsMain" ' 実行するマクロ
+        .Tag = BUTTON_TAG
+        .TooltipText = "現在開いている（アクティブな）ブックの全シートの選択セルをA1にし、拡大率を100%に統一します。"
+    End With
+    
+    ' 2. 「全ブック統一」ボタンの追加
+    Set btnAll = menuBar.Controls.Add(Type:=msoControlButton, Temporary:=True)
+    With btnAll
+        .Caption = "全ブック統一 (&M)"             ' ボタン名 (Multiple)
+        .Style = msoButtonIconAndCaption         ' アイコンと文字を表示
+        .FaceId = 1018                           ' 複数シート/フォルダをイメージするアイコン
+        .OnAction = "'" & ThisWorkbook.Name & "'!UnifyAllWorkbooksMain" ' 実行するマクロ
+        .Tag = BUTTON_TAG
+        .TooltipText = "現在Excelで開いている「すべて」のブックの全シートに対して、選択セルA1・拡大率100%の統一処理を行います。"
+    End With
+End Sub
+
+' 既存のボタンを検索して削除する（安全な逆順ループによる削除）
+Private Sub DeleteButtons()
+    Dim menuBar As CommandBar
+    Set menuBar = Application.CommandBars("Worksheet Menu Bar")
+    
+    Dim i As Long
+    ' コレクションの要素を削除するため、後ろからループして削除を行います
+    For i = menuBar.Controls.Count To 1 Step -1
+        If menuBar.Controls(i).Tag = BUTTON_TAG Then
+            menuBar.Controls(i).Delete
+        End If
+    Next i
+End Sub
+
+'-------------------------------------------------------------------------------
+' 共通処理用ヘルパー（指定したワークブックのシートを統一する）
+'-------------------------------------------------------------------------------
+Private Function ProcessWorkbookSheets(wb As Workbook) As Integer
+    Dim ws As Worksheet
+    Dim count As Integer
+    count = 0
+    
+    For Each ws In wb.Worksheets
+        ' 非表示シートをアクティブ化するとエラーになるため、表示中のシートのみを処理
+        If ws.Visible = xlSheetVisible Then
+            ws.Activate
+            
+            ' セル A1 を選択 (select のみ)
+            ws.Range("A1").Select
+            
+            ' 拡大率を 100% に変更
+            ActiveWindow.Zoom = 100
+            
+            count = count + 1
+        End If
+    Next ws
+    
+    ProcessWorkbookSheets = count
+End Function
+
+'-------------------------------------------------------------------------------
+' マクロ1：アクティブなワークブックのみを統一 (Publicである必要があります)
+'-------------------------------------------------------------------------------
+Public Sub UnifySheetsMain()
+    Dim activeWb As Workbook
+    Set activeWb = ActiveWorkbook
+    
+    ' アクティブなブックが存在しない場合は処理を中断
+    If activeWb Is Nothing Then
+        MsgBox "アクティブなワークブックが見つかりません。" & vbCrLf & _
+               "Excelファイルを開いた状態で実行してください。", vbCritical, "エラー"
+        Exit Sub
+    End If
+    
+    ' 現在の環境設定を退避
+    Dim originalScreenUpdating As Boolean
+    Dim originalCalculation As XlCalculation
+    Dim originalEnableEvents As Boolean
+    
+    originalScreenUpdating = Application.ScreenUpdating
+    originalCalculation = Application.Calculation
+    originalEnableEvents = Application.EnableEvents
+    
+    ' エラートラップの設定
+    On Error GoTo ErrorHandler
+    
+    ' 処理高速化および画面のチラつき防止のため設定を一時的にOFF
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    Application.Calculation = xlCalculationManual
+    
+    ' 処理開始時のアクティブシートを記憶（後で元のシートに戻すため）
+    Dim originalSheet As Object
+    Set originalSheet = activeWb.ActiveSheet
+    
+    ' シート統一処理の実行
+    Dim processedCount As Integer
+    processedCount = ProcessWorkbookSheets(activeWb)
+    
+    ' 最初にアクティブだったシートに戻す（表示されている場合のみ）
+    If Not originalSheet Is Nothing Then
+        If originalSheet.Visible = xlSheetVisible Then
+            originalSheet.Activate
+        End If
+    End If
+    
+    ' 環境設定を元に戻す
+    Application.ScreenUpdating = originalScreenUpdating
+    Application.EnableEvents = originalEnableEvents
+    Application.Calculation = originalCalculation
+    
+    ' 処理完了の通知
+    MsgBox "アクティブブックの調整が完了しました！" & vbCrLf & _
+           "・対象シート数: " & processedCount & " 枚" & vbCrLf & _
+           "・設定内容: 選択セルを A1 に統一 / 拡大率を 100% に統一", vbInformation, "処理完了"
+    Exit Sub
+
+ErrorHandler:
+    ' エラー発生時も元の環境設定を必ず復元する
+    Application.ScreenUpdating = True
+    Application.EnableEvents = True
+    Application.Calculation = originalCalculation
+    
+    MsgBox "処理中にエラーが発生しました。" & vbCrLf & _
+           "エラー番号: " & Err.Number & vbCrLf & _
+           "エラー内容: " & Err.Description, vbCritical, "エラー"
+End Sub
+
+'-------------------------------------------------------------------------------
+' マクロ2：開いているすべてのワークブックを統一 (Publicである必要があります)
+'-------------------------------------------------------------------------------
+Public Sub UnifyAllWorkbooksMain()
+    Dim originalScreenUpdating As Boolean
+    Dim originalCalculation As XlCalculation
+    Dim originalEnableEvents As Boolean
+    
+    originalScreenUpdating = Application.ScreenUpdating
+    originalCalculation = Application.Calculation
+    originalEnableEvents = Application.EnableEvents
+    
+    On Error GoTo ErrorHandler
+    
+    ' 処理高速化および画面のチラつき防止のため設定を一時的にOFF
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    Application.Calculation = xlCalculationManual
+    
+    ' 処理開始時のアクティブブックとアクティブシートを記憶
+    Dim originalActiveWb As Workbook
+    Set originalActiveWb = ActiveWorkbook
+    
+    Dim originalActiveSheet As Object
+    If Not originalActiveWb Is Nothing Then
+        Set originalActiveSheet = originalActiveWb.ActiveSheet
+    End If
+    
+    Dim wb As Workbook
+    Dim processedWbCount As Integer
+    Dim processedWsCount As Integer
+    processedWbCount = 0
+    processedWsCount = 0
+    
+    For Each wb In Application.Workbooks
+        ' アドイン自身のブックは処理対象から外す
+        ' また、非表示の個人用マクロブック（PERSONAL.XLSB等）も対象外とするためウィンドウの可視性をチェック
+        Dim isWbVisible As Boolean
+        isWbVisible = False
+        If wb.Windows.Count > 0 Then
+            If wb.Windows(1).Visible Then
+                isWbVisible = True
+            End If
+        End If
+        
+        If wb.Name <> ThisWorkbook.Name And isWbVisible Then
+            ' ブックをアクティブにする
+            wb.Activate
+            
+            ' 開始時のシートを記憶
+            Dim wbOriginalSheet As Object
+            Set wbOriginalSheet = wb.ActiveSheet
+            
+            ' シートの統一処理を実行
+            Dim wsCount As Integer
+            wsCount = ProcessWorkbookSheets(wb)
+            processedWsCount = processedWsCount + wsCount
+            
+            ' 各ブックで元のシートに戻す
+            If Not wbOriginalSheet Is Nothing Then
+                If wbOriginalSheet.Visible = xlSheetVisible Then
+                    wbOriginalSheet.Activate
+                End If
+            End If
+            
+            processedWbCount = processedWbCount + 1
+        End If
+    Next wb
+    
+    ' 最初に開いていたブックとシートに表示を戻す
+    If Not originalActiveWb Is Nothing Then
+        originalActiveWb.Activate
+        If Not originalActiveSheet Is Nothing Then
+            If originalActiveSheet.Visible = xlSheetVisible Then
+                originalActiveSheet.Activate
+            End If
+        End If
+    End If
+    
+    ' 環境設定を元に戻す
+    Application.ScreenUpdating = originalScreenUpdating
+    Application.EnableEvents = originalEnableEvents
+    Application.Calculation = originalCalculation
+    
+    ' 処理完了の通知
+    MsgBox "すべてのワークブックの調整が完了しました！" & vbCrLf & _
+           "・対象ブック数: " & processedWbCount & " 個" & vbCrLf & _
+           "・対象シート数: " & processedWsCount & " 枚" & vbCrLf & _
+           "・設定内容: 選択セルを A1 に統一 / 拡大率を 100% に統一", vbInformation, "処理完了"
+    Exit Sub
+
+ErrorHandler:
+    ' エラー発生時も元の環境設定を必ず復元する
+    Application.ScreenUpdating = True
+    Application.EnableEvents = True
+    Application.Calculation = originalCalculation
+    
+    MsgBox "処理中にエラーが発生しました。" & vbCrLf & _
+           "エラー番号: " & Err.Number & vbCrLf & _
+           "エラー内容: " & Err.Description, vbCritical, "エラー"
+End Sub
